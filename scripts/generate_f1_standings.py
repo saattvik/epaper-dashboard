@@ -40,18 +40,18 @@ GRAY_DARK = 70
 
 
 TEAM_LOGOS = {
-    "Mercedes": "mercedes.png",
+    "Mercedes": "merc_black.png",
     "Ferrari": "ferrari.png",
-    "McLaren": "mclaren.png",
+    "McLaren": "mclaren_crop.png",
 
-    "Red Bull": "red_bull.png",
+    "Red Bull": "redbull_bw.png",
     "Red Bull Racing": "red_bull.png",
 
     "RB F1 Team": "racing_bulls.png",
     "Racing Bulls": "racing_bulls.png",
 
-    "Alpine F1 Team": "alpine.png",
-    "Alpine": "alpine.png",
+    "Alpine F1 Team": "alpine_bw.png",
+    "Alpine": "alpine_bw.png",
 
     "Haas F1 Team": "haas.png",
     "Haas": "haas.png",
@@ -309,7 +309,8 @@ def build_image(rows):
     title_font = load_font(FONT_BOLD, 28)
 
     leader_font = load_font(FONT_BOLD, 31)
-    leader_team_font = load_font(FONT_REGULAR, 18)
+    championship_font = load_font(FONT_BOLD, 18)
+    leader_team_font = load_font(FONT_REGULAR, 16)
     points_big = load_font(FONT_BOLD, 38)
 
     row_name_font = load_font(FONT_BOLD, 22)     # was 18 - enlarged now that team names are gone
@@ -374,10 +375,10 @@ def build_image(rows):
     )
 
     draw.text(
-        (55, 92),   # was 45 - shifted +10 with the box
+        (52, 92),   # was 45 - shifted +10 with the box
         "CHAMPIONSHIP LEADER",
-        font=leader_team_font,
-        fill=GRAY_DARK,
+        font=championship_font,
+        fill=BLACK,
     )
 
     # -------------------------
@@ -490,7 +491,7 @@ def build_image(rows):
         (50, points_label_y),   # was 40 - shifted +10
         "PTS",
         font=footer_font,
-        fill=GRAY_MED,
+        fill=GRAY_DARK,
     )
 
     draw.text(
