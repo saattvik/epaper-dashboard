@@ -1,9 +1,9 @@
 """
 Next F1 race dashboard generator.
 
-Race data is fetched live from Jolpica/OpenF1, circuit layouts are selected
-automatically from julesr0y/f1-circuits-svg, and circuit/race facts are read
-from the latest F1DB GitHub release.
+Race data is fetched live from Jolpica/OpenF1, circuit layouts are resolved
+from local assets/f1/circuits/circuits.json and local circuit SVGs, and
+circuit/race facts are read from the latest F1DB GitHub release.
 
 No hardcoded circuit length/corner table, local flag images, track PNGs, or
 manually re-entered race calendar are required. Race time and the footer
@@ -21,7 +21,6 @@ from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 
-import json
 import hashlib
 
 import requests
@@ -51,17 +50,6 @@ F1DB_LATEST_RELEASE_API = (
 )
 F1DB_JSON_ASSET_NAME = "f1db-json-single.zip"
 
-CIRCUITS_JSON_URL = (
-    "https://raw.githubusercontent.com/"
-    "julesr0y/f1-circuits-svg/main/circuits.json"
-)
-
-CIRCUIT_SVG_BASE = (
-    "https://raw.githubusercontent.com/"
-    "julesr0y/f1-circuits-svg/main/"
-    "circuits/detailed/black-outline"
-)
-
 _CIRCUITS_CACHE = None
 _F1DB_CACHE = None
 
@@ -70,6 +58,8 @@ OUTPUT_PATH = "docs/current.bmp"
 ASSET_DIR = Path("assets/f1")
 TEAM_DIR = ASSET_DIR / "teams"
 ICON_DIR = ASSET_DIR / "icons"
+CIRCUITS_JSON_PATH = ASSET_DIR / "circuits" / "circuits.json"
+CIRCUIT_SVG_DIR = ASSET_DIR / "circuits" / "detailed" / "black-outline"
 F1_LOGO_PATH = ASSET_DIR / "f1_logo.png"
 
 FONT_REGULAR = "fonts/OpenSans-Regular.ttf"
@@ -224,6 +214,7 @@ def dither_to_epaper_gray(img):
 
     return img.quantize(palette=pal_img, dither=Image.FLOYDSTEINBERG).convert("L")
 
+
 def brighten_for_epaper(img, brightness=1.15, gamma=0.85, autocontrast_cutoff=1):
     """Lightens a photo before quantizing to the panel's 16 gray levels.
     Driver photos (dark suits/helmets, sometimes dark backgrounds) tend to
@@ -233,17 +224,18 @@ def brighten_for_epaper(img, brightness=1.15, gamma=0.85, autocontrast_cutoff=1)
     Only meant for photographic content - not flags, logos, or text."""
     if img.mode != "L":
         img = img.convert("L")
- 
+
     img = ImageOps.autocontrast(img, cutoff=autocontrast_cutoff)
- 
+
     if gamma != 1.0:
         lut = [min(255, int((i / 255) ** gamma * 255)) for i in range(256)]
         img = img.point(lut)
- 
+
     if brightness != 1.0:
         img = ImageEnhance.Brightness(img).enhance(brightness)
- 
+
     return img
+
 
 def country_to_iso2(country_name):
     if country_name in COUNTRY_NAME_OVERRIDES:
@@ -452,12 +444,12 @@ def get_circuits_data():
     global _CIRCUITS_CACHE
 
     if _CIRCUITS_CACHE is None:
-        print("Fetching circuits.json...")
-        _CIRCUITS_CACHE = fetch_json(
-            CIRCUITS_JSON_URL,
-            headers={"User-Agent": "epaper-dashboard/1.0"},
-            timeout=20,
-        )
+        print(f"Loading local circuits.json from {CIRCUITS_JSON_PATH}...")
+        if not CIRCUITS_JSON_PATH.exists():
+            raise RuntimeError(f"Local circuits.json not found at {CIRCUITS_JSON_PATH}")
+
+        with open(CIRCUITS_JSON_PATH, "r", encoding="utf-8") as f:
+            _CIRCUITS_CACHE = json.load(f)
     else:
         print("Using cached circuits.json")
 
@@ -485,11 +477,18 @@ def season_in_range(season, season_string):
     return False
 
 
+def _normalize_circuit_slug(value):
+    if not value:
+        return ""
+    return str(value).strip().lower().replace("_", "-")
+
+
 def get_circuit_layout_id(circuit_id, season):
     circuits = get_circuits_data()
+    target = _normalize_circuit_slug(circuit_id)
 
     for circuit in circuits:
-        if circuit.get("id") == circuit_id:
+        if _normalize_circuit_slug(circuit.get("id")) == target:
             for layout in circuit.get("layouts", []):
                 if season_in_range(season, layout.get("seasons", "")):
                     layout_id = layout.get("layoutId")
@@ -501,7 +500,7 @@ def get_circuit_layout_id(circuit_id, season):
 
         for layout in circuit.get("layouts", []):
             if (
-                layout.get("otherId") == circuit_id
+                _normalize_circuit_slug(layout.get("otherId")) == target
                 and season_in_range(season, layout.get("seasons", ""))
             ):
                 layout_id = layout.get("layoutId")
@@ -512,11 +511,17 @@ def get_circuit_layout_id(circuit_id, season):
     return None
 
 
-def get_circuit_svg_url(circuit_id, season):
+def get_circuit_svg_path(circuit_id, season):
     layout_id = get_circuit_layout_id(circuit_id, season)
     if not layout_id:
         return None
-    return f"{CIRCUIT_SVG_BASE}/{layout_id}.svg"
+
+    svg_path = CIRCUIT_SVG_DIR / f"{layout_id}.svg"
+    if not svg_path.exists():
+        print(f"Local track SVG not found: {svg_path}")
+        return None
+
+    return svg_path
 
 
 # ============================================================
@@ -1134,33 +1139,39 @@ def _render_svg_element(draw, el, matrix):
     )
 
     def draw_polyline(points, closed=False):
-        if len(points) < 2:
-            return
+            if len(points) < 2:
+                return
 
-        tpts = [
-            _affine_apply(m, x, y)
-            for x, y in points
-        ]
+            tpts = [
+                _affine_apply(m, x, y)
+                for x, y in points
+            ]
 
-        # Respect SVG fill colour
-        if (
-            fill_color is not None
-            and closed
-            and len(tpts) >= 3
-        ):
-            draw.polygon(
-                tpts,
-                fill=fill_color,
-            )
+            # Respect SVG fill colour
+            if (
+                fill_color is not None
+                and closed
+                and len(tpts) >= 3
+            ):
+                draw.polygon(
+                    tpts,
+                    fill=fill_color,
+                )
 
-        # Respect SVG stroke colour
-        if stroke_color is not None:
-            draw.line(
-                tpts,
-                fill=stroke_color,
-                width=width_px,
-                joint="curve",
-            )
+            # Respect SVG stroke colour
+            if stroke_color is not None:
+                draw.line(
+                    tpts,
+                    fill=stroke_color,
+                    width=width_px,
+                )
+                if width_px > 2:
+                    r = (width_px - 1) / 2.0
+                    for x, y in tpts:
+                        draw.ellipse(
+                            (x - r, y - r, x + r, y + r),
+                            fill=stroke_color,
+                        )
 
     if tag == "path":
         d = el.attrib.get("d", "")
@@ -1230,19 +1241,13 @@ def render_svg_to_rgba(svg_bytes, out_size=(700, 700)):
 
 
 def fetch_circuit_svg(circuit_id, season):
-    svg_url = get_circuit_svg_url(circuit_id, season)
-    if not svg_url:
+    svg_path = get_circuit_svg_path(circuit_id, season)
+    if not svg_path:
         return None
 
-    print(f"Fetching track SVG: {svg_url}")
-    r = requests.get(
-        svg_url,
-        timeout=20,
-        headers={"User-Agent": "epaper-dashboard/1.0"},
-    )
-    r.raise_for_status()
-
-    return render_svg_to_rgba(r.content, out_size=(700, 700))
+    print(f"Loading local track SVG: {svg_path}")
+    svg_bytes = svg_path.read_bytes()
+    return render_svg_to_rgba(svg_bytes, out_size=(1400, 1400))
 
 
 # ============================================================
@@ -1564,7 +1569,7 @@ def build_image(race, winner, f1db_race):
 
         paste_contain(img, track_img, (mid_x0, 110, mid_x1, 400))
     except Exception as e:
-        print(f"Track layout fetch failed: {e}")
+        print(f"Track layout load failed: {e}")
         draw_centered_text(draw, (mid_x0 + mid_x1) / 2, 240, "Track layout", f_row_value, fill=GRAY_MED)
         draw_centered_text(draw, (mid_x0 + mid_x1) / 2, 265, "not available", f_row_value, fill=GRAY_MED)
 
@@ -1687,10 +1692,10 @@ def build_image(race, winner, f1db_race):
 
     return img
 
+
 # ============================================================
 # JSON creation
 # ============================================================
-
 def write_page_manifest(page_name, bmp_path="docs/current.bmp"):
     with open(bmp_path, "rb") as f:
         bmp_data = f.read()
@@ -1723,6 +1728,7 @@ def write_page_manifest(page_name, bmp_path="docs/current.bmp"):
         )
 
     print(f"Saved manifest for page: {page_name}")
+
 
 # ============================================================
 # Main
@@ -1763,8 +1769,8 @@ def main():
     print(f"Saved {OUTPUT_PATH}")
 
     write_page_manifest(
-    "f1_next",
-    OUTPUT_PATH,
+        "f1_next",
+        OUTPUT_PATH,
     )
 
 
