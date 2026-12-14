@@ -289,9 +289,12 @@ def get_f1db_data():
         return _F1DB_CACHE
 
     headers = {
-        "Accept": "application/vnd.github+json",
-        "User-Agent": "epaper-dashboard/1.0",
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "epaper-dashboard/1.0",
     }
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
 
     print("Fetching latest F1DB release metadata...")
     release = fetch_json(
